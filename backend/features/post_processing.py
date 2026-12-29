@@ -394,3 +394,19 @@ class PostProcessorNzb(PostProcessor):
         move_nzb_to_dest,
         convert_file
     ]
+
+    # Deliberately doesn't delete files or blocklist the release: the download
+    # itself was fine, but it isn't where we expect it to be.
+    actions_missing = [
+        remove_from_queue,
+        add_to_history
+    ]
+
+    @classmethod
+    def missing(cls, download) -> None:
+        LOGGER.error(
+            f'Import of download {download.id} failed: '
+            f'the finished folder does not exist: {download.files[0]}'
+        )
+        cls._run_actions(cls.actions_missing, download)
+        return

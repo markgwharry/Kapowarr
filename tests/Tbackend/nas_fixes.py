@@ -8,7 +8,7 @@ from multiprocessing import get_context
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from backend.base.definitions import SpecialVersion
+from backend.base.definitions import DownloadState, SpecialVersion
 from backend.base.file_extraction import extract_filename_data
 
 
@@ -216,6 +216,97 @@ class log_redaction(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(
                     RedactingFormatter('%(message)s').format(record), expected)
+
+
+
+class sabnzbd_import(unittest.TestCase):
+    STAGES = ('Queued', 'QuickCheck', 'Verifying', 'Repairing', 'Fetching',
+              'Extracting', 'Moving', 'Running')
+
+    def client(self, status):
+        from backend.implementations.usenet_clients.SABnzbd import SABnzbd
+        client = object.__new__(SABnzbd)
+        client.nzo_ids = {'n': None}
+        slot = {'nzo_id': 'n', 'bytes': 1}
+        if status is not None:
+            slot['status'] = status
+        client._api_request = lambda mode, p=None: (
+            {'queue': {'slots': []}} if mode == 'queue'
+            else {'history': {'slots': [slot]}})
+        return client
+
+    def state(self, status):
+        return self.client(status).get_download('n')['state']
+
+    def test_only_completed_imports(self):
+        for status in (*self.STAGES, 'SomethingNew', '', None):
+            with self.subTest(status=status):
+                self.assertEqual(
+                    self.state(status), DownloadState.DOWNLOADING_STATE)
+        self.assertEqual(
+            self.state('Completed'), DownloadState.IMPORTING_STATE)
+        self.assertEqual(self.state('Failed'), DownloadState.FAILED_STATE)
+
+    def run_download(self, statuses, folder_exists):
+        """Run the real download loop with SABnzbd going through statuses."""
+        from backend.features import download_queue as dq
+        from backend.features import post_processing as pp
+        seen, calls = iter(statuses), []
+        download = MagicMock(id=1, files=['/nope/My Little Pony'])
+        download.state = DownloadState.QUEUED_STATE
+
+        def update():
+            status = next(seen)
+            calls.append(status)
+            download.state = self.state(status)
+        download.update_status.side_effect = update
+
+        def action(name):
+            return lambda d: calls.append((name, d.state))
+        handler = object.__new__(dq.DownloadHandler)
+        handler.queue = [download]
+        handler.settings = MagicMock()
+        handler.settings.sv.delete_completed_downloads = True
+        nzb = pp.PostProcessorNzb
+        with patch.object(dq, 'WebSocket'), \
+                patch.object(dq, 'QueueStatusEvent'), \
+                patch.object(dq, 'RemovedFromQueueEvent'), \
+                patch.object(dq, 'exists', return_value=folder_exists), \
+                patch.object(pp, 'add_to_blocklist') as blocklist, \
+                patch.object(pp, 'delete_file_folder') as delete, \
+                patch.object(nzb, 'actions_success', [action('import')]), \
+                patch.object(nzb, 'actions_missing', [
+                    action('history') if a is pp.add_to_history
+                    else action(a.__name__) for a in nzb.actions_missing]):
+            handler._DownloadHandler__run_nzb_download(download)
+        self.assertEqual(handler.queue, [])
+        blocklist.assert_not_called()
+        delete.assert_not_called()
+        return calls, download
+
+    def test_waits_through_all_stages(self):
+        order = (*self.STAGES, 'SomethingNew', 'Completed')
+        calls, download = self.run_download(order, True)
+        self.assertEqual(
+            calls, [*order, ('import', DownloadState.IMPORTING_STATE)])
+        download.remove_from_client.assert_called_once_with(delete_files=False)
+
+    def test_missing_folder_is_a_failure(self):
+        with self.assertLogs(level='ERROR') as logs:
+            calls, download = self.run_download(('Extracting', 'Completed'), False)
+        self.assertIn(('history', DownloadState.FAILED_STATE), calls)
+        self.assertNotIn('import', [c[0] for c in calls])
+        self.assertIn('does not exist', logs.output[0])
+        download.remove_from_client.assert_not_called()
+
+    def test_history_records_failure(self):
+        from backend.features import post_processing as pp
+        self.assertEqual(
+            pp.PostProcessorNzb.actions_missing,
+            [pp.remove_from_queue, pp.add_to_history])
+        with patch.object(pp, 'get_db') as db:
+            pp.add_to_history(MagicMock(state=DownloadState.FAILED_STATE))
+        self.assertFalse(db().execute.call_args.args[1]['success'])
 
 
 if __name__ == '__main__':

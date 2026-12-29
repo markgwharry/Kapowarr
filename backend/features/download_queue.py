@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from asyncio import gather, run
 from os import listdir
-from os.path import basename, join
+from os.path import basename, exists, join
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Tuple, Type, Union
 
 from typing_extensions import assert_never
@@ -214,6 +214,14 @@ class DownloadHandler(metaclass=Singleton):
                 break
 
             elif download.state == DownloadState.IMPORTING_STATE:
+                if not exists(download.files[0]):
+                    # Leave it in the client, so that it can be looked into
+                    download.state = DownloadState.FAILED_STATE
+                    ws.emit(status_event)
+                    PostProcessorNzb.missing(download)
+                    self.queue.remove(download)
+                    break
+
                 if self.settings.sv.delete_completed_downloads:
                     download.remove_from_client(delete_files=False)
                 PostProcessorNzb.success(download)

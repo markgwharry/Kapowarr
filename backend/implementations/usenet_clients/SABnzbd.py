@@ -32,10 +32,10 @@ class SABnzbd(BaseExternalClient):
         'Grabbing': DownloadState.DOWNLOADING_STATE,
         'Verifying': DownloadState.DOWNLOADING_STATE,
         'Repairing': DownloadState.DOWNLOADING_STATE,
-        'Extracting': DownloadState.IMPORTING_STATE,
-        'Moving': DownloadState.IMPORTING_STATE,
-        'Running': DownloadState.IMPORTING_STATE,
-        'Completed': DownloadState.IMPORTING_STATE,
+        'QuickCheck': DownloadState.DOWNLOADING_STATE,
+        'Extracting': DownloadState.DOWNLOADING_STATE,
+        'Moving': DownloadState.DOWNLOADING_STATE,
+        'Running': DownloadState.DOWNLOADING_STATE,
         'Failed': DownloadState.FAILED_STATE,
     }
 
@@ -261,14 +261,18 @@ class SABnzbd(BaseExternalClient):
         download_id: str
     ) -> Dict[str, Any]:
         """Parse a history slot into our standard format."""
-        status = slot.get('status', 'Completed')
+        status = slot.get('status', '')
 
+        # A job is already in the history while it's still being verified,
+        # repaired, extracted and moved. The files are only at their final
+        # location once it's 'Completed', so keep waiting for anything else,
+        # including statuses that we don't know.
         if status == 'Completed':
             state = DownloadState.IMPORTING_STATE
         elif status == 'Failed':
             state = DownloadState.FAILED_STATE
         else:
-            state = self.state_mapping.get(status, DownloadState.IMPORTING_STATE)
+            state = DownloadState.DOWNLOADING_STATE
 
         # History items have bytes directly
         try:
