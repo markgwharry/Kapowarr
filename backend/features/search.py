@@ -3,7 +3,8 @@
 from asyncio import gather, run
 from typing import Dict, List, Tuple, Union
 
-from backend.base.definitions import (QUERY_FORMATS, MatchedSearchResultData,
+from backend.base.definitions import (NEWZNAB_ISSUE_QUERY_FORMATS,
+                                      QUERY_FORMATS, MatchedSearchResultData,
                                       SearchResultData, SearchSource,
                                       SpecialVersion)
 from backend.base.file_extraction import (extract_filename_data,
@@ -190,8 +191,43 @@ class SearchNewznab(SearchSource):
         return results
 
 
-async def search_multiple_queries(*queries: str) -> List[SearchResultData]:
+def create_newznab_issue_queries(
+    title: str,
+    issue_number: str,
+    issue_year: Union[int, None]
+) -> Tuple[str, ...]:
+    """Create the queries to search for an issue on Newznab indexers.
+
+    Args:
+        title (str): The title of the volume.
+        issue_number (str): The issue number. Padded to three digits if it's a
+            whole number, as is the convention for releases.
+        issue_year (Union[int, None]): The release year of the issue, if known.
+
+    Returns:
+        Tuple[str, ...]: The queries.
+    """
+    if issue_number.isdigit():
+        issue_number = issue_number.zfill(3)
+
+    return tuple(
+        f.format(title=title, issue_number=issue_number, issue_year=issue_year)
+        for f in NEWZNAB_ISSUE_QUERY_FORMATS
+        if issue_year is not None or '{issue_year}' not in f
+    )
+
+
+async def search_multiple_queries(
+    *queries: str,
+    newznab_queries: Union[Tuple[str, ...], None] = None
+) -> List[SearchResultData]:
     """Do a manual search for multiple queries asynchronously.
+
+    Args:
+        *queries (str): The queries to search for.
+        newznab_queries (Union[Tuple[str, ...], None], optional): Queries to use
+            for Newznab indexers instead.
+            Defaults to None.
 
     Returns:
         List[SearchResultData]: The search results for all queries together,
@@ -201,7 +237,11 @@ async def search_multiple_queries(*queries: str) -> List[SearchResultData]:
         searches = [
             Source(query).search(session)
             for Source in get_subclasses(SearchSource)
-            for query in queries
+            for query in (
+                newznab_queries
+                if newznab_queries and Source is SearchNewznab else
+                queries
+            )
         ]
         responses = await gather(*searches)
 
@@ -262,17 +302,18 @@ def manual_search(
             continue
 
         if volume_data.special_version == SpecialVersion.TPB:
-            formats = QUERY_FORMATS["TPB"]
+            formats_type = "TPB"
 
         elif volume_data.special_version == SpecialVersion.VOLUME_AS_ISSUE:
-            formats = QUERY_FORMATS["VAI"]
+            formats_type = "VAI"
 
         elif issue_number is None:
-            formats = QUERY_FORMATS["Volume"]
+            formats_type = "Volume"
 
         else:
-            formats = QUERY_FORMATS["Issue"]
+            formats_type = "Issue"
 
+        formats = QUERY_FORMATS[formats_type]
         if volume_data.year is None:
             formats = tuple(
                 f.replace('({year})', '').strip()
@@ -280,13 +321,29 @@ def manual_search(
             )
 
         search_title = title.replace(':', '')
-        search_results = run(search_multiple_queries(*(
+        newznab_queries = None
+        if formats_type == "Issue" and issue_number is not None:
+            newznab_queries = create_newznab_issue_queries(
+                search_title, issue_number,
+                number_to_year.get(calculated_issue_number) # type: ignore
+            )
+
+        queries = tuple(
             format.format(
                 title=search_title, volume_number=volume_data.volume_number,
                 year=volume_data.year, issue_number=issue_number
             )
             for format in formats
-        )))
+        )
+        if formats_type == "TPB" and ':' in title:
+            # Releases can have the subtitle after the volume number, which
+            # indexers don't find when searching for the complete title
+            newznab_queries = (*queries, title.partition(':')[0].strip())
+
+        search_results = run(search_multiple_queries(
+            *queries,
+            newznab_queries=newznab_queries
+        ))
         if not search_results:
             continue
 

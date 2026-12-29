@@ -9,6 +9,7 @@ import logging.config
 from io import StringIO
 from logging.handlers import RotatingFileHandler
 from os.path import exists, isdir, isfile, join
+from re import IGNORECASE, compile
 from typing import Any, Union
 
 from backend.base.definitions import Constants
@@ -19,7 +20,21 @@ class UpToInfoFilter(logging.Filter):
         return record.levelno <= logging.INFO
 
 
-class ErrorColorFormatter(logging.Formatter):
+secret_regex = compile(
+    r"""((?:api[ _-]?(?:key|token)(?: regenerated)?|passkey|password)["']?\s*[=:]\s*["']?|[?&](?:r|token)=)[^&\s"',;)}\]]+""",
+    IGNORECASE
+)
+
+
+class RedactingFormatter(logging.Formatter):
+    """Replaces API keys and the like in log lines, including in tracebacks.
+    E.g. the download links of Newznab indexers contain the API key."""
+
+    def format(self, record: logging.LogRecord) -> Any:
+        return secret_regex.sub(r'\1[REDACTED]', super().format(record))
+
+
+class ErrorColorFormatter(RedactingFormatter):
     def format(self, record: logging.LogRecord) -> Any:
         result = super().format(record)
         return f"\033[1;31:40m{result}\033[0m"
@@ -52,6 +67,7 @@ LOGGING_CONFIG = {
     "disable_existing_loggers": False,
     "formatters": {
         "simple": {
+            "()": RedactingFormatter,
             "format": "[%(asctime)s][%(levelname)s] %(message)s",
             "datefmt": "%H:%M:%S"
         },
@@ -61,6 +77,7 @@ LOGGING_CONFIG = {
             "datefmt": "%H:%M:%S"
         },
         "detailed": {
+            "()": RedactingFormatter,
             "format": "%(asctime)s | %(processName)s | %(threadName)s | %(filename)sL%(lineno)s | %(levelname)s | %(message)s",
             "datefmt": "%Y-%m-%dT%H:%M:%S%z",
         }

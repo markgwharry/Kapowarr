@@ -59,6 +59,37 @@ def match_title(
         return clean_reference_title == clean_title
 
 
+def match_title_with_moved_subtitle(
+    volume_title: str,
+    series: str,
+    release_title: str
+) -> bool:
+    """Determine if a release is for the volume, when the release has the
+    subtitle somewhere else than directly after the main title. E.g. volume
+    "Phoebe and Her Unicorn: A Heavenly Nostrils Chronicle" and release
+    "Phoebe and Her Unicorn v01-A Heavenly Nostrils Chronicle 2014".
+
+    The subtitle is required to be in the release title. Matching on only the
+    main title would make "My Little Pony" match every "My Little Pony: ...".
+
+    Args:
+        volume_title (str): The title of the volume.
+        series (str): The series name extracted from the release title.
+        release_title (str): The complete title of the release.
+
+    Returns:
+        bool: Whether the release matches.
+    """
+    main_title, separator, subtitle = volume_title.partition(':')
+    if not separator or not clean_title_regex.sub('', subtitle.lower()).strip():
+        return False
+
+    return (
+        match_title(main_title, series)
+        and match_title(release_title, subtitle, allow_contains=True)
+    )
+
+
 def match_year(
     reference_year: Union[int, None],
     check_year: Union[int, None],
@@ -432,10 +463,26 @@ def check_search_result_match(
 
     title_match = match_title(volume_data.title, result['series'])
     alt_title_match = match_title(volume_data.alt_title or '', result['series'])
-    if not (title_match or alt_title_match):
+    subtitle_match = (
+        not (title_match or alt_title_match)
+        and any(
+            match_title_with_moved_subtitle(
+                title, result['series'], result['display_title']
+            )
+            for title in (volume_data.title, volume_data.alt_title)
+            if title
+        )
+    )
+    if not (title_match or alt_title_match or subtitle_match):
         return {'match': False, 'match_issue': "Titles don't match"}
 
-    if not match_volume_number(
+    # A book matched on its subtitle is already identified. The release number
+    # is its place in the series (v02), while the volume itself is volume 1.
+    ignore_volume_number = (
+        subtitle_match
+        and volume_data.special_version in ONE_ISSUE_MATCH
+    )
+    if not ignore_volume_number and not match_volume_number(
         volume_data,
         volume_issues,
         result['volume_number'],

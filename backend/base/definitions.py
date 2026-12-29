@@ -538,6 +538,17 @@ Volume SV to query formats used when searching
 """
 
 
+NEWZNAB_ISSUE_QUERY_FORMATS: Tuple[str, ...] = (
+    "{title} {issue_number} ({issue_year})",
+    "{title} {issue_number}",
+    "{title}"
+)
+"""
+Query formats used when searching for an issue on Newznab indexers. Releases are
+named like "Title 008 (2023)", with the year of the issue and not of the volume.
+"""
+
+
 # region TypedDicts
 class ApiResponse(TypedDict):
     result: Any

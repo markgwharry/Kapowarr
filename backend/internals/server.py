@@ -172,6 +172,12 @@ class Server(metaclass=Singleton):
         )
 
         LOGGER.info(f'Kapowarr running on http://{host}:{port}{self.url_base}')
+        # Start the WebSocket queue reader now instead of lazily on the first
+        # client connection. Otherwise subprocesses block once the pipe is full.
+        # Same fix as upstream (Casvt/Kapowarr#375).
+        ws = WebSocket()
+        ws.server.manager_initialized = True
+        ws.server.manager.initialize()
         self.server.run()
 
         return self.__start_type

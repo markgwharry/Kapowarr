@@ -34,7 +34,7 @@ from backend.implementations.download_clients import (BaseDirectDownload,
                                                       TorrentDownload)
 from backend.implementations.external_clients import ExternalClients
 from backend.implementations.getcomics import GetComicsPage
-from backend.implementations.volumes import Issue
+from backend.implementations.volumes import Issue, Volume
 from backend.internals.db import get_db, iter_commit
 from backend.internals.server import (AddedToQueueEvent, QueueStatusEvent,
                                       RemovedFromQueueEvent, Server, WebSocket)
@@ -516,7 +516,8 @@ class DownloadHandler(metaclass=Singleton):
 
         if link_type == 'nzb':
             # Handle NZB/Usenet downloads
-            from backend.base.file_extraction import extract_filename_data
+            from backend.base.file_extraction import (extract_filename_data,
+                                                      refine_special_version)
 
             # Extract indexer name from source string (e.g., "Usenet (NZBGeek)" -> "NZBGeek")
             indexer_name = 'Usenet'
@@ -526,7 +527,11 @@ class DownloadHandler(metaclass=Singleton):
             # Determine issue coverage from source title or issue_id
             covered_issues: Union[float, Tuple[float, float], None] = None
             if source_title:
-                filename_data = extract_filename_data(source_title)
+                # For volume-as-issue volumes, "v04" means issue 4
+                filename_data = refine_special_version(
+                    Volume(volume_id).get_data(),
+                    extract_filename_data(source_title)
+                )
                 covered_issues = filename_data.get('issue_number')
 
             if issue_id and covered_issues is None:
