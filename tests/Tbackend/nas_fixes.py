@@ -200,6 +200,23 @@ class log_redaction(unittest.TestCase):
                 for kept in ('id=abc', "'port': 1", 'q=pony'):
                     self.assertIn(kept, text)
 
+    def test_percent_encoded(self):
+        from backend.base.logging import RedactingFormatter
+        for line, expected in {
+            'u=https%3A%2F%2Fx%2Fapi%3Fapikey%3DSECRET%26id%3Dabc':
+            'u=https%3A%2F%2Fx%2Fapi%3Fapikey%3D[REDACTED]%26id%3Dabc',
+            'apikey%3dSECRET%26id%3dabc': 'apikey%3d[REDACTED]%26id%3dabc',
+            'api_key%253DSECRET%2526id%253Dabc':
+            'api_key%253D[REDACTED]%2526id%253Dabc',
+            'apikey=SEC%2BRET&id=abc': 'apikey=[REDACTED]&id=abc',
+            '%3Ft%3Dget%26r%3DSECRET%26i%3D1': '%3Ft%3Dget%26r%3D[REDACTED]%26i%3D1',
+            'title=100%25 Pony&year%3D2023': 'title=100%25 Pony&year%3D2023',
+        }.items():
+            record = logging.LogRecord('x', 20, '', 0, line, None, None)
+            with self.subTest(line=line):
+                self.assertEqual(
+                    RedactingFormatter('%(message)s').format(record), expected)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -21,9 +21,13 @@ class UpToInfoFilter(logging.Filter):
 
 
 secret_regex = compile(
-    r"""((?:api[ _-]?(?:key|token)(?: regenerated)?|passkey|password)["']?\s*[=:]\s*["']?|[?&](?:r|token)=)[^&\s"',;)}\]]+""",
+    r"""((?:api[ _-]?(?:key|token)(?: regenerated)?|passkey|password)["']?\s*(?:[=:]|%(?:25)*3[AD])\s*["']?|(?:[?&]|%(?:25)*(?:3F|26))(?:r|token)(?:=|%(?:25)*3D))(?:(?!%(?:25)*26)[^&\s"',;)}\]])+""",
     IGNORECASE
 )
+"""
+Matches secrets in plain and in (repeatedly) percent-encoded form, e.g.
+`apikey=...`, `apikey%3D...` and `apikey%253D...`. Stops at the next parameter.
+"""
 
 
 class RedactingFormatter(logging.Formatter):
